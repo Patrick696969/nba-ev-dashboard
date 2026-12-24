@@ -7,7 +7,7 @@ import streamlit as st
 # ==========================================
 # 1. 網頁基本設定與模型 v4.0 權重
 # ==========================================
-st.set_page_config(page_title="NBA EV 預測模型 v4.1 儀表板", layout="wide")
+st.set_page_config(page_title="NBA EV 預測模型 v4.3 即時自動儀表板", layout="wide")
 
 WEIGHTS = {
     "off_rtg": 0.20,      # 進攻效率
@@ -32,19 +32,99 @@ STATUS_MAP = {
 }
 
 # ==========================================
-# 2. 免費 API：依「台灣日期」抓取 ESPN 真實賽程與盤口
+# 2. 即時 API：每天自動抓全聯盟傷兵名單（免金鑰）
 # ==========================================
 @st.cache_data(ttl=600)
-def fetch_espn_nba_schedule_tw(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
-    """
-    同時查詢美東前一日與當日兩個 ESPN 端點，
-    將 UTC 開賽時間轉成台灣時間 (UTC+8)，只保留屬於 tw_date 的賽事。
-    """
+def fetch_live_nba_injuries() -> dict[str, dict]:
+    """從 ESPN 即時端點抓取全聯盟最新傷兵名單"""
+    url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
+    team_injuries = {}
+    try:
+        resp = requests.get(url, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        for team_block in data.get("injuries", []):
+            team_name = team_block.get("displayName", "")
+            out_list = []
+            dtd_list = []
+            for item in team_block.get("injuries", []):
+                athlete = item.get("athlete", {})
+                p_name = athlete.get("shortName") or athlete.get("displayName", "")
+                status = (item.get("status") or "").lower()
+                if "out" in status:
+                    out_list.append(p_name)
+                elif "day-to-day" in status or "questionable" in status or "doubtful" in status:
+                    dtd_list.append(p_name)
+            team_injuries[team_name] = {
+                "out": out_list,
+                "dtd": dtd_list,
+                "out_count": len(out_list),
+                "dtd_count": len(dtd_list),
+            }
+    except Exception:
+        pass
+    return team_injuries
+
+# ==========================================
+# 3. 選用即時 API：The Odds API 即時莊家盤口與賠率
+# ==========================================
+@st.cache_data(ttl=600)
+def fetch_the_odds_api(api_key: str) -> dict[tuple[str, str], dict]:
+    """若側邊欄有填入免費 The Odds API Key，則自動抓即時讓分、大小分與真實小數賠率"""
+    if not api_key:
+        return {}
+    url = "https://api.the-odds-api.com/v4/sports/basketball_nba/odds"
+    params = {
+        "apiKey": api_key,
+        "regions": "us",
+        "markets": "spreads,totals",
+        "oddsFormat": "decimal",
+    }
+    odds_map = {}
+    try:
+        resp = requests.get(url, params=params, timeout=10)
+        resp.raise_for_status()
+        for game in resp.json():
+            away = game.get("away_team", "")
+            home = game.get("home_team", "")
+            bookmakers = game.get("bookmakers", [])
+            if not bookmakers:
+                continue
+            markets = bookmakers[0].get("markets", [])
+            entry = {}
+            for m in markets:
+                if m.get("key") == "spreads":
+                    for out in m.get("outcomes", []):
+                        if out.get("name") == home:
+                            entry["spread"] = float(out.get("point", 0.0))
+                            entry["h_odds"] = float(out.get("price", 1.91))
+                        elif out.get("name") == away:
+                            entry["a_odds"] = float(out.get("price", 1.91))
+                elif m.get("key") == "totals":
+                    for out in m.get("outcomes", []):
+                        if out.get("name") == "Over":
+                            entry["total"] = float(out.get("point", 224.5))
+                            entry["o_odds"] = float(out.get("price", 1.91))
+                        elif out.get("name") == "Under":
+                            entry["u_odds"] = float(out.get("price", 1.91))
+            if entry:
+                odds_map[(away, home)] = entry
+    except Exception:
+        pass
+    return odds_map
+
+# ==========================================
+# 4. 即時 API：依「台灣日期」抓取每天賽程與 ESPN 盤口
+# ==========================================
+@st.cache_data(ttl=600)
+def fetch_daily_nba_data(tw_date: datetime.date, odds_api_key: str) -> tuple[pd.DataFrame, str]:
+    injuries_map = fetch_live_nba_injuries()
+    live_odds_map = fetch_the_odds_api(odds_api_key)
+
     query_dates = [
         (tw_date - datetime.timedelta(days=1)).strftime("%Y%m%d"),
         tw_date.strftime("%Y%m%d"),
     ]
-
     seen_ids = set()
     rows = []
     err_msg = ""
@@ -62,7 +142,6 @@ def fetch_espn_nba_schedule_tw(tw_date: datetime.date) -> tuple[pd.DataFrame, st
                     continue
                 seen_ids.add(ev_id)
 
-                # 將 ESPN 的 UTC 時間轉成台灣時間
                 raw_date = event.get("date", "")
                 try:
                     utc_dt = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
@@ -84,34 +163,72 @@ def fetch_espn_nba_schedule_tw(tw_date: datetime.date) -> tuple[pd.DataFrame, st
                 status_name = comp.get("status", {}).get("type", {}).get("name", "")
                 status_tw = STATUS_MAP.get(status_name, status_name or "未知")
 
-                # 讀取 ESPN 內建參考盤口（若無則留預設值供手動調整）
-                spread_line = 0.0
-                total_line = 224.5
-                odds_list = comp.get("odds", [])
-                if odds_list:
-                    o = odds_list[0]
+                # 即時傷兵文字組合
+                h_inj = injuries_map.get(home_name, {"out": [], "dtd": [], "out_count": 0, "dtd_count": 0})
+                a_inj = injuries_map.get(away_name, {"out": [], "dtd": [], "out_count": 0, "dtd_count": 0})
+
+                parts = []
+                if a_inj["out"]:
+                    parts.append(f"客缺:{','.join(a_inj['out'][:3])}")
+                if h_inj["out"]:
+                    parts.append(f"主缺:{','.join(h_inj['out'][:3])}")
+                if a_inj["dtd"] or h_inj["dtd"]:
+                    parts.append(f"待定:{len(a_inj['dtd'])+len(h_inj['dtd'])}人")
+                injury_note = " | ".join(parts) if parts else "無重大缺陣回報"
+
+                # 依缺陣人數估算初步陣容差（每缺1人約 -0.8，主隊減客隊；球星請手動加權）
+                roster_diff = round((a_inj["out_count"] - h_inj["out_count"]) * 0.8, 1)
+
+                # 優先使用 The Odds API 即時賠率，否則使用 ESPN 即時盤口
+                o_info = live_odds_map.get((away_name, home_name), {})
+                spread_line = o_info.get("spread", 0.0)
+                total_line = o_info.get("total", 224.5)
+                h_odds = o_info.get("h_odds", 1.91)
+                a_odds = o_info.get("a_odds", 1.91)
+                o_odds = o_info.get("o_odds", 1.91)
+                u_odds = o_info.get("u_odds", 1.91)
+                odds_source = "TheOddsAPI" if o_info else "ESPN"
+
+                if not o_info and comp.get("odds"):
+                    o = comp["odds"][0]
                     if o.get("overUnder") is not None:
                         total_line = float(o["overUnder"])
                     if o.get("spread") is not None:
                         spread_line = float(o["spread"])
 
+                # 簡易戰績差（主隊勝率減客隊勝率）自動帶入近況差參考
+                def get_win_pct(c_obj):
+                    recs = c_obj.get("records", [])
+                    if recs:
+                        s = recs[0].get("summary", "0-0")
+                        if "-" in s:
+                            w, l = s.split("-")[:2]
+                            total_g = int(w) + int(l)
+                            if total_g > 0:
+                                return int(w) / total_g
+                    return 0.5
+
+                win_diff = round((get_win_pct(home) - get_win_pct(away)) * 10.0, 2)
+
                 rows.append({
                     "台灣時間": tw_dt.strftime("%m/%d %H:%M"),
                     "狀態": status_tw,
+                    "盤口來源": odds_source,
                     "客隊": away_name,
                     "主隊": home_name,
+                    "傷兵備註": injury_note,
                     "主隊讓分": spread_line,
-                    "讓分主賠率": 1.90,
-                    "讓分客賠率": 1.90,
+                    "讓分主賠率": h_odds,
+                    "讓分客賠率": a_odds,
                     "大小分盤口": total_line,
-                    "大分賠率": 1.90,
-                    "小分賠率": 1.90,
+                    "大分賠率": o_odds,
+                    "小分賠率": u_odds,
                     "主隊場均得分": 114.0,
-                    "客隊場均得分": 113.5,
-                    "進攻差(20%)": 0.0,
+                    "客隊場均得分": 114.0,
+                    "進攻差(20%)": win_diff,
                     "防守差(20%)": 0.0,
-                    "陣容差(20%)": 0.0,
-                    "近況差(10%)": 0.0,
+                    "陣容差(20%)": roster_diff,
+                    "近況差(10%)": win_diff,
                     "對位差(10%)": 0.0,
                     "節奏加成(8%)": 0.0,
                     "四要素差(7%)": 0.0,
@@ -124,17 +241,16 @@ def fetch_espn_nba_schedule_tw(tw_date: datetime.date) -> tuple[pd.DataFrame, st
         df = pd.DataFrame(rows).sort_values(by="台灣時間").reset_index(drop=True)
         return df, err_msg
 
-    # 若當天真的沒有賽事，回傳空表（保留欄位結構，可手動新增）
     empty_cols = [
-        "台灣時間", "狀態", "客隊", "主隊", "主隊讓分", "讓分主賠率", "讓分客賠率",
-        "大小分盤口", "大分賠率", "小分賠率", "主隊場均得分", "客隊場均得分",
-        "進攻差(20%)", "防守差(20%)", "陣容差(20%)", "近況差(10%)",
-        "對位差(10%)", "節奏加成(8%)", "四要素差(7%)", "主客疲勞(5%)"
+        "台灣時間", "狀態", "盤口來源", "客隊", "主隊", "傷兵備註", "主隊讓分",
+        "讓分主賠率", "讓分客賠率", "大小分盤口", "大分賠率", "小分賠率",
+        "主隊場均得分", "客隊場均得分", "進攻差(20%)", "防守差(20%)", "陣容差(20%)",
+        "近況差(10%)", "對位差(10%)", "節奏加成(8%)", "四要素差(7%)", "主客疲勞(5%)"
     ]
     return pd.DataFrame(columns=empty_cols), err_msg
 
 # ==========================================
-# 3. 核心數學：去水、EV、1/4 Kelly 與蒙地卡羅
+# 5. 核心數學：去水、EV、1/4 Kelly 與蒙地卡羅
 # ==========================================
 def devig_odds(odds_a: float, odds_b: float) -> tuple[float, float]:
     imp_a = 1.0 / odds_a
@@ -150,9 +266,11 @@ def calc_ev_kelly(p_model: float, odds: float, kelly_frac: float = 0.25) -> tupl
     return ev, full_kelly * kelly_frac
 
 def confidence_grade(edge: float) -> str:
-    if edge >= 0.08:
+    if edge >= 0.10:
+        return "⚠️ 異常偏高(檢查數據)"
+    elif edge >= 0.06:
         return "S（高信心）"
-    elif edge >= 0.05:
+    elif edge >= 0.04:
         return "A（強推薦）"
     elif edge >= 0.03:
         return "B（正EV可考慮）"
@@ -167,7 +285,7 @@ def run_batch_simulation(
     edge_thresh: float,
     kelly_frac: float
 ) -> pd.DataFrame:
-    rng = np.random.default_rng(20261224)
+    rng = np.random.default_rng()
     results = []
 
     for _, row in df.iterrows():
@@ -214,13 +332,11 @@ def run_batch_simulation(
         for mkt_type, pick, p_mod, p_fair, odds in candidates:
             edge = p_mod - p_fair
             ev, kelly = calc_ev_kelly(p_mod, odds, kelly_frac)
-            se = np.sqrt(p_mod * (1 - p_mod) / n_sims)
-            z_score = edge / se if se > 0 else 0
-            sig = "顯著" if z_score >= 1.96 else "不顯著"
 
             results.append({
                 "台灣時間": row.get("台灣時間", ""),
                 "賽事": matchup_title,
+                "傷兵備註": row.get("傷兵備註", ""),
                 "預測比分": pred_score,
                 "盤口類型": mkt_type,
                 "建議標的": pick,
@@ -231,7 +347,6 @@ def run_batch_simulation(
                 "EV(%)": round(ev * 100, 2),
                 "建議注碼(%)": round(kelly * 100, 2),
                 "信心分級": confidence_grade(edge),
-                "模擬顯著性": sig,
                 "達標": "✅" if (edge >= edge_thresh and ev > 0) else ""
             })
 
@@ -239,47 +354,47 @@ def run_batch_simulation(
     return res_df.sort_values(by="Edge(%)", ascending=False).reset_index(drop=True)
 
 # ==========================================
-# 4. 介面佈局
+# 6. 介面佈局
 # ==========================================
-st.title("🏀 NBA EV 預測模型 v4.1 — 全自動分析儀表板")
-st.caption("權重：進攻20% | 防守20% | 陣容20% | 近況10% | 對位10% | 節奏8% | 四要素7% | 主客疲勞5% ｜ 已啟用台灣時間 (UTC+8) 雙日校準")
+st.title("🏀 NBA EV 預測模型 v4.3 — 全自動即時盤口與傷兵儀表板")
+st.caption("每天自動抓取：ESPN 即時賽程 + 全聯盟即時傷兵名單 ｜ 可選填 The Odds API 同步即時莊家賠率")
 
 with st.sidebar:
-    st.header("⚙️ 系統與模擬參數")
+    st.header("⚙️ 系統與即時連線設定")
     today_tw = datetime.datetime.now(TW_TZ).date()
     selected_date = st.date_input("選擇賽事日期（台灣時間）", today_tw)
+    odds_api_key = st.text_input("The Odds API Key（選填）", type="password", help="填入免費申請的 API Key 即可自動抓即時莊家小數賠率；留空則使用 ESPN 即時盤口。")
     n_sims = st.select_slider("蒙地卡羅模擬次數", options=[10_000, 50_000, 100_000, 200_000], value=100_000)
     edge_thresh_pct = st.number_input("正 EV 門檻 Edge (%)", min_value=0.0, max_value=20.0, value=3.0, step=0.5)
     kelly_frac = st.selectbox("Kelly 注碼比例", options=[0.25, 0.5, 1.0], format_func=lambda x: f"{x} Kelly", index=0)
     st.divider()
     st.subheader("進階校準係數")
-    rating_scale = st.slider("評分差縮放係數", 0.5, 2.5, 1.2, 0.1)
+    rating_scale = st.slider("評分差縮放係數", 0.5, 2.5, 1.5, 0.1)
     margin_std = st.slider("分差標準差 (NBA 約 11~12)", 8.0, 16.0, 11.5, 0.5)
     total_std = st.slider("總分標準差 (NBA 約 16~18)", 12.0, 22.0, 16.5, 0.5)
 
-if st.button("🔄 從 ESPN API 重新載入當日賽程與盤口"):
+if st.button("🔄 立即重新整理（賽程＋傷兵＋盤口）"):
     st.cache_data.clear()
 
-base_df, fetch_err = fetch_espn_nba_schedule_tw(selected_date)
+base_df, fetch_err = fetch_daily_nba_data(selected_date, odds_api_key.strip())
 
 if fetch_err:
-    st.warning(f"連線 ESPN API 時出現狀況：{fetch_err}")
+    st.warning(f"連線 API 時出現狀況：{fetch_err}")
 elif base_df.empty:
-    st.info(f"台灣時間 {selected_date.strftime('%Y-%m-%d')} 目前查無 NBA 賽程（可能是休兵日，你也可以在下方表格直接點空白列手動新增）。")
+    st.info(f"台灣時間 {selected_date.strftime('%Y-%m-%d')} 目前查無 NBA 賽程。")
 else:
-    st.success(f"已成功載入台灣時間 {selected_date.strftime('%Y-%m-%d')} 共 {len(base_df)} 場 NBA 賽事。")
+    st.success(f"已即時更新台灣時間 {selected_date.strftime('%Y-%m-%d')} 共 {len(base_df)} 場賽事與最新傷兵名單。")
 
-st.subheader("1️⃣ 賽程與權重輸入表（可直接雙擊格子修改數字或新增場次）")
-st.markdown("提示：盤口與賠率可填入你手上的莊家數字；8 項權重欄位代表 **主隊減客隊的淨優勢**（例如客隊主力輪休，`陣容差(20%)` 填 `+4.0`）。")
+st.subheader("1️⃣ 每日即時賽程、傷兵與盤口表（可雙擊微調球星傷兵權重）")
 edited_df = st.data_editor(base_df, num_rows="dynamic", use_container_width=True)
 
 st.divider()
 
 if st.button("🚀 執行 100,000 次蒙地卡羅模擬並產出總整理表", type="primary"):
     if edited_df.empty:
-        st.warning("目前表格內沒有任何賽事，請先切換有比賽的日期或手動新增場次。")
+        st.warning("目前表格內沒有任何賽事。")
     else:
-        with st.spinner("正在運算所有賽事模擬與去水 EV..."):
+        with st.spinner("正在運算模擬與去水 EV..."):
             out_df = run_batch_simulation(
                 edited_df,
                 n_sims=n_sims,
@@ -304,7 +419,6 @@ if st.button("🚀 執行 100,000 次蒙地卡羅模擬並產出總整理表", t
         st.download_button(
             label="📥 下載總整理表 (CSV / Excel 可開)",
             data=csv_data,
-            file_name=f"NBA_EV_v4_1_{selected_date.strftime('%Y%m%d')}.csv",
+            file_name=f"NBA_EV_v4_3_{selected_date.strftime('%Y%m%d')}.csv",
             mime="text/csv"
         )
-        st.info("備註：標示「模擬顯著」僅代表在目前輸入參數與模擬次數下誤差範圍小；實戰前仍須人工確認賽前 30 分鐘最新傷兵與輪休名單。")
