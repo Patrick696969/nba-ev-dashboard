@@ -19,22 +19,33 @@ st.set_page_config(
 st.markdown("""
 <style>
 /* 主背景與全域文字 */
+
+</style>
+/* 主背景 */
 .stApp {
     background: radial-gradient(circle at top right, rgba(255, 107, 0, 0.16), transparent 40%),
                 radial-gradient(circle at bottom left, rgba(255, 140, 0, 0.10), transparent 35%),
                 linear-gradient(135deg, #0b0f19 0%, #111827 50%, #171f32 100%);
+}
+
+/* 一般文字為亮色 */
+h1, h2, h3, h4, label, .stMarkdown p, div[data-testid="stCaptionContainer"] {
     color: #f3f4f6 !important;
 }
 
-/* 強制所有標題、段落、標籤、說明文字為亮色 */
-h1, h2, h3, h4, p, label, span, div[data-testid="stMarkdownContainer"] {
-    color: #f3f4f6 !important;
-}
-.stCaption, small {
-    color: #cbd5e1 !important;
+/* ✅ 修正重點 1：日期框、密碼框等所有輸入框 -> 深色字配白底，清楚不隱形 */
+input, div[data-baseweb="input"] input, div[data-baseweb="select"] div {
+    color: #111827 !important;
+    background-color: #ffffff !important;
 }
 
-/* 側邊欄深色化 + 文字全亮 */
+/* ✅ 修正重點 2：提示框 (st.info / st.success / st.warning) -> 文字強制深色 */
+div[data-testid="stAlert"] p, div[data-testid="stAlert"] div {
+    color: #111827 !important;
+    font-weight: 600;
+}
+
+/* 側邊欄深色化 */
 section[data-testid="stSidebar"] {
     background-color: #0d121f !important;
     border-right: 1px solid rgba(255, 107, 0, 0.25);
@@ -54,25 +65,15 @@ div[data-testid="stMetric"] {
     border-radius: 10px;
     padding: 12px 16px;
 }
-div[data-testid="stMetricLabel"] p {
-    color: #fdba74 !important;
-    font-weight: 600;
-}
-div[data-testid="stMetricValue"] div {
-    color: #ffffff !important;
-    font-weight: 800;
-}
+div[data-testid="stMetricLabel"] p { color: #fdba74 !important; font-weight: 600; }
+div[data-testid="stMetricValue"] div { color: #ffffff !important; font-weight: 800; }
 
-/* 一般按鈕（修正白底淺灰字） */
+/* 一般按鈕 */
 div.stButton > button:not([kind="primary"]) {
     background-color: #1f2937 !important;
     color: #ffffff !important;
     border: 1px solid rgba(255, 107, 0, 0.5) !important;
     border-radius: 8px;
-}
-div.stButton > button:not([kind="primary"]):hover {
-    background-color: #374151 !important;
-    border-color: #ff6b00 !important;
 }
 
 /* 主按鈕（橘色漸層） */
@@ -82,49 +83,30 @@ div.stButton > button[kind="primary"] {
     color: #ffffff !important;
     font-weight: 700;
     border-radius: 8px;
-    padding: 0.6rem 1.2rem;
-    box-shadow: 0 4px 14px rgba(255, 107, 0, 0.35);
-}
-div.stButton > button[kind="primary"]:hover {
-    background: linear-gradient(90deg, #f97316, #c2410c) !important;
 }
 
-/* 摺疊選單標題 (Expander) */
+/* 摺疊選單標題 */
 details summary {
     background-color: #1e293b !important;
     color: #fdba74 !important;
     border-radius: 8px;
     border: 1px solid rgba(255, 107, 0, 0.35);
 }
-details summary:hover {
-    background-color: #334155 !important;
-}
 
 /* 分頁標籤 */
-button[data-baseweb="tab"] p {
-    color: #cbd5e1 !important;
-    font-weight: 600;
-    font-size: 15px;
-}
-button[data-baseweb="tab"][aria-selected="true"] p {
-    color: #ff6b00 !important;
-}
+button[data-baseweb="tab"] p { color: #cbd5e1 !important; font-weight: 600; font-size: 15px; }
+button[data-baseweb="tab"][aria-selected="true"] p { color: #ff6b00 !important; }
 
 /* 頂部標題橫幅 */
 .nba-header {
     background: linear-gradient(90deg, rgba(255, 107, 0, 0.22) 0%, rgba(17, 24, 39, 0.88) 100%);
     border-left: 6px solid #ff6b00;
-    border-top: 1px solid rgba(255, 107, 0, 0.25);
-    border-right: 1px solid rgba(255, 107, 0, 0.15);
-    border-bottom: 1px solid rgba(255, 107, 0, 0.15);
     border-radius: 12px;
     padding: 20px 24px;
     margin-bottom: 20px;
 }
 .nba-header h1 { margin: 0; font-size: 28px; font-weight: 800; color: #ffffff !important; }
 .nba-header p { margin: 6px 0 0 0; color: #fdba74 !important; font-size: 14px; }
-</style>
-
 <div class="nba-header">
     <h1>🏀 NBA EV 數據模擬分析儀表板 <span style="font-size:16px; color:#fb923c;">v4.5 PRO</span></h1>
     <p>即時賽程與傷兵狀態・去水隱含機率・100,000 次蒙地卡羅模擬・滿 20 場自動校準總分誤差</p>
