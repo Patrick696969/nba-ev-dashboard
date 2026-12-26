@@ -7,7 +7,7 @@ import requests
 import streamlit as st
 
 # ==========================================
-# 1. 網頁基本設定與深色專業籃球風格 (CSS)
+# 1. 網頁基本設定與高對比深色專業籃球風格 (CSS)
 # ==========================================
 st.set_page_config(
     page_title="NBA EV 數據模擬分析儀表板 v4.5",
@@ -18,69 +18,116 @@ st.set_page_config(
 
 st.markdown("""
 <style>
+/* 主背景與全域文字 */
 .stApp {
     background: radial-gradient(circle at top right, rgba(255, 107, 0, 0.16), transparent 40%),
                 radial-gradient(circle at bottom left, rgba(255, 140, 0, 0.10), transparent 35%),
                 linear-gradient(135deg, #0b0f19 0%, #111827 50%, #171f32 100%);
-    color: #f3f4f6;
+    color: #f3f4f6 !important;
 }
-.nba-header {
-    background: linear-gradient(90deg, rgba(255, 107, 0, 0.22) 0%, rgba(17, 24, 39, 0.85) 100%);
-    border-left: 6px solid #ff6b00;
-    border-top: 1px solid rgba(255, 107, 0, 0.25);
-    border-right: 1px solid rgba(255, 107, 0, 0.15);
-    border-bottom: 1px solid rgba(255, 107, 0, 0.15);
-    padding: 20px 24px;
-    border-radius: 12px;
-    margin-bottom: 20px;
+
+/* 強制所有標題、段落、標籤、說明文字為亮色 */
+h1, h2, h3, h4, p, label, span, div[data-testid="stMarkdownContainer"] {
+    color: #f3f4f6 !important;
 }
-.nba-header h1 {
-    margin: 0;
-    font-size: 28px;
+.stCaption, small {
+    color: #cbd5e1 !important;
+}
+
+/* 側邊欄深色化 + 文字全亮 */
+section[data-testid="stSidebar"] {
+    background-color: #0d121f !important;
+    border-right: 1px solid rgba(255, 107, 0, 0.25);
+}
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] h3,
+section[data-testid="stSidebar"] p {
+    color: #ffffff !important;
+}
+
+/* 數據指標卡片 */
+div[data-testid="stMetric"] {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border: 1px solid rgba(255, 107, 0, 0.35) !important;
+    border-radius: 10px;
+    padding: 12px 16px;
+}
+div[data-testid="stMetricLabel"] p {
+    color: #fdba74 !important;
+    font-weight: 600;
+}
+div[data-testid="stMetricValue"] div {
+    color: #ffffff !important;
     font-weight: 800;
-    color: #ffffff;
-    letter-spacing: 0.5px;
 }
-.nba-header p {
-    margin: 6px 0 0 0;
-    color: #fdba74;
-    font-size: 14px;
+
+/* 一般按鈕（修正白底淺灰字） */
+div.stButton > button:not([kind="primary"]) {
+    background-color: #1f2937 !important;
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 107, 0, 0.5) !important;
+    border-radius: 8px;
 }
+div.stButton > button:not([kind="primary"]):hover {
+    background-color: #374151 !important;
+    border-color: #ff6b00 !important;
+}
+
+/* 主按鈕（橘色漸層） */
 div.stButton > button[kind="primary"] {
-    background: linear-gradient(90deg, #ff6b00, #ea580c);
-    border: none;
-    color: #ffffff;
+    background: linear-gradient(90deg, #ff6b00, #ea580c) !important;
+    border: none !important;
+    color: #ffffff !important;
     font-weight: 700;
     border-radius: 8px;
     padding: 0.6rem 1.2rem;
     box-shadow: 0 4px 14px rgba(255, 107, 0, 0.35);
 }
 div.stButton > button[kind="primary"]:hover {
-    background: linear-gradient(90deg, #f97316, #c2410c);
+    background: linear-gradient(90deg, #f97316, #c2410c) !important;
 }
-button[data-baseweb="tab"] {
-    color: #9ca3af;
+
+/* 摺疊選單標題 (Expander) */
+details summary {
+    background-color: #1e293b !important;
+    color: #fdba74 !important;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 107, 0, 0.35);
+}
+details summary:hover {
+    background-color: #334155 !important;
+}
+
+/* 分頁標籤 */
+button[data-baseweb="tab"] p {
+    color: #cbd5e1 !important;
     font-weight: 600;
     font-size: 15px;
 }
-button[data-baseweb="tab"][aria-selected="true"] {
-    color: #ff6b00;
+button[data-baseweb="tab"][aria-selected="true"] p {
+    color: #ff6b00 !important;
 }
-section[data-testid="stSidebar"] {
-    background-color: #0d121f;
-    border-right: 1px solid rgba(255, 107, 0, 0.2);
+
+/* 頂部標題橫幅 */
+.nba-header {
+    background: linear-gradient(90deg, rgba(255, 107, 0, 0.22) 0%, rgba(17, 24, 39, 0.88) 100%);
+    border-left: 6px solid #ff6b00;
+    border-top: 1px solid rgba(255, 107, 0, 0.25);
+    border-right: 1px solid rgba(255, 107, 0, 0.15);
+    border-bottom: 1px solid rgba(255, 107, 0, 0.15);
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
 }
-div[data-testid="stMetric"] {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 107, 0, 0.22);
-    border-radius: 10px;
-    padding: 12px 16px;
-}
+.nba-header h1 { margin: 0; font-size: 28px; font-weight: 800; color: #ffffff !important; }
+.nba-header p { margin: 6px 0 0 0; color: #fdba74 !important; font-size: 14px; }
 </style>
 
 <div class="nba-header">
     <h1>🏀 NBA EV 數據模擬分析儀表板 <span style="font-size:16px; color:#fb923c;">v4.5 PRO</span></h1>
-    <p>即時賽程與傷兵狀態・去水隱含機率・100,000 次蒙地卡羅模擬・滿 20 場自動校準外掛</p>
+    <p>即時賽程與傷兵狀態・去水隱含機率・100,000 次蒙地卡羅模擬・滿 20 場自動校準總分誤差</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -122,10 +169,10 @@ def save_json(path, data):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-# 讀取目前外掛修正值設定
-model_cfg = load_json(CONFIG_FILE, {"early_game_total_adj": 0.0, "early_sample_count": 0})
-EARLY_ADJ = float(model_cfg.get("early_game_total_adj", 0.0))
-EARLY_COUNT = int(model_cfg.get("early_sample_count", 0))
+# 讀取目前外掛總分修正值設定（適用所有例行賽）
+model_cfg = load_json(CONFIG_FILE, {"global_total_adj": 0.0, "sample_count": 0})
+TOTAL_ADJ = float(model_cfg.get("global_total_adj", 0.0))
+SAMPLE_COUNT = int(model_cfg.get("sample_count", 0))
 
 # ==========================================
 # 2. 安全讀取後台 Secrets 與雙權限判斷
@@ -146,10 +193,10 @@ with st.sidebar:
         total_std = st.slider("總分標準差", 12.0, 22.0, 16.5, 0.5)
 
         st.divider()
-        st.subheader("📈 自動校準狀態（外掛係數）")
-        st.metric("早場累積結算場數", f"{EARLY_COUNT} / 20 場")
-        st.metric("當前早場總分修正值", f"{EARLY_ADJ:+.2f} 分")
-        st.caption("滿 20 場後，復盤時會自動微調此數字並套用到早場模擬。")
+        st.subheader("📈 自動校準狀態（全賽事）")
+        st.metric("累積已結算場數", f"{SAMPLE_COUNT} / 20 場")
+        st.metric("當前總分修正值", f"{TOTAL_ADJ:+.2f} 分")
+        st.caption("累積滿 20 場後，復盤時會自動微調此數字並套用到下次模擬。")
     else:
         rating_scale, margin_std, total_std = 1.5, 11.5, 16.5
 
@@ -320,7 +367,6 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
 
                 rows.append({
                     "台灣時間": tw_dt.strftime("%m/%d %H:%M"),
-                    "早場標記": tw_dt.hour <= 4,
                     "狀態": status_tw,
                     "盤口來源": odds_source,
                     "客隊": away_name,
@@ -350,7 +396,7 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
         return pd.DataFrame(rows).sort_values(by="台灣時間").reset_index(drop=True), err_msg
 
     empty_cols = [
-        "台灣時間", "早場標記", "狀態", "盤口來源", "客隊", "主隊", "傷兵備註", "主隊讓分",
+        "台灣時間", "狀態", "盤口來源", "客隊", "主隊", "傷兵備註", "主隊讓分",
         "讓分主賠率", "讓分客賠率", "大小分盤口", "大分賠率", "小分賠率",
         "主隊基準分", "客隊基準分", "進攻差", "防守差", "陣容差",
         "近況差", "對位差", "節奏加成", "四要素差", "主客疲勞"
@@ -383,14 +429,13 @@ def fetch_final_scores(tw_date: datetime.date) -> dict[str, dict]:
                 scores[key] = {
                     "away_score": int(away["score"]),
                     "home_score": int(home["score"]),
-                    "is_early": tw_dt.hour <= 4,
                 }
         except Exception:
             pass
     return scores
 
 # ==========================================
-# 4. 機率模擬引擎（自動套用早場外掛修正值）
+# 4. 機率模擬引擎（自動套用全賽事總分修正值）
 # ==========================================
 def devig_odds(odds_a: float, odds_b: float) -> tuple[float, float]:
     imp_a, imp_b = 1.0 / odds_a, 1.0 / odds_b
@@ -417,7 +462,7 @@ def confidence_grade(edge: float) -> str:
 
 def run_batch_simulation(
     df: pd.DataFrame, r_scale: float, m_std: float, t_std: float,
-    early_total_adj: float = 0.0, n_sims: int = 100_000
+    global_total_adj: float = 0.0, n_sims: int = 100_000
 ) -> pd.DataFrame:
     rng = np.random.default_rng()
     results = []
@@ -434,11 +479,8 @@ def run_batch_simulation(
             + float(row["主客疲勞"]) * WEIGHTS["home_fatigue"]
         )
 
-        is_early = bool(row.get("早場標記", False))
-        adj_val = early_total_adj if is_early else 0.0
-
         expected_margin = weighted_diff * r_scale
-        expected_total = float(row["主隊基準分"]) + float(row["客隊基準分"]) + float(row["節奏加成"]) * 0.8 + adj_val
+        expected_total = float(row["主隊基準分"]) + float(row["客隊基準分"]) + float(row["節奏加成"]) * 0.8 + global_total_adj
         exp_home_pts = (expected_total + expected_margin) / 2.0
         exp_away_pts = (expected_total - expected_margin) / 2.0
 
@@ -477,7 +519,6 @@ def run_batch_simulation(
                 "side_code": side_code,
                 "line_val": line_val,
                 "exp_total": round(expected_total, 1),
-                "is_early": is_early,
                 "參考賠率": round(odds, 2),
                 "模擬機率(%)": round(p_mod * 100, 2),
                 "去水機率(%)": round(p_fair * 100, 2),
@@ -532,7 +573,7 @@ with tab_daily:
             with st.spinner("運算模擬中..."):
                 out_df = run_batch_simulation(
                     edited_df, rating_scale, margin_std, total_std,
-                    early_total_adj=EARLY_ADJ, n_sims=100_000
+                    global_total_adj=TOTAL_ADJ, n_sims=100_000
                 )
 
             # 存檔供賽後復盤使用
@@ -566,10 +607,10 @@ with tab_daily:
                 mime="text/csv"
             )
 
-# --- 分頁 2：賽後復盤與滿 20 場自動微調 ---
+# --- 分頁 2：賽後復盤與滿 20 場自動微調（所有一般例行賽） ---
 with tab_review:
     st.subheader("🔄 賽後一鍵復盤與滿 20 場自動校準")
-    st.caption("一般例行賽底層 8 項權重維持不動；僅在早場累積滿 20 場結算後，自動安全微調「早場總分修正值」。")
+    st.caption("底層 8 項權重維持不動；系統將追蹤所有已結算例行賽的總分誤差，累積滿 20 場後自動微調總分修正值。")
 
     r_date = st.date_input("📅 選擇要復盤的台灣日期", datetime.datetime.now(TW_TZ).date(), key="review_date")
     if st.button("執行當日自動復盤 / 結算 / 校準", type="primary"):
@@ -602,7 +643,6 @@ with tab_review:
                     p["actual_away"] = sc["away_score"]
                     p["actual_home"] = sc["home_score"]
                     p["diff_total"] = round(diff_total, 2)
-                    p["is_early"] = sc["is_early"]
                     updated_log = True
 
                     side = p["side_code"]
@@ -621,9 +661,7 @@ with tab_review:
                     badge = "✅ 過盤" if hit else "❌ 未過"
 
                     if abs(actual_margin) >= 25:
-                        review = f"出現 {abs(actual_margin)} 分極端分差，屬於無法事前預測的單場崩盤（黑天鵝場），建議不為此調整權重。"
-                    elif sc["is_early"] and diff_total <= -10:
-                        review = f"早場總分比預期少 {abs(diff_total):.1f} 分，已納入早場校準樣本。"
+                        review = f"出現 {abs(actual_margin)} 分極端分差，屬於無法事前預測的單場崩盤（黑天鵝場）。"
                     elif hit:
                         review = f"模型方向正確，總分誤差 {diff_total:+.1f} 分。"
                     else:
@@ -642,29 +680,31 @@ with tab_review:
                 if total > 0:
                     st.success(f"📊 {date_key} 結算完成：**{wins} 過 {total - wins}**（勝率 **{(wins/total)*100:.1f}%**）")
 
-                # 跨日統計所有已結算早場樣本，滿 20 場自動微調外掛修正值
-                early_diffs = []
+                # 跨日統計所有已結算比賽的總分誤差（排除極端分差 > 25 分的黑天鵝場）
+                valid_diffs = []
                 for day_list in logs.values():
                     for item in day_list:
-                        if item.get("is_early") and item.get("diff_total") is not None:
-                            early_diffs.append(float(item["diff_total"]))
+                        if item.get("diff_total") is not None and item.get("actual_home") is not None:
+                            margin = abs(int(item["actual_home"]) - int(item["actual_away"]))
+                            if margin < 25:
+                                valid_diffs.append(float(item["diff_total"]))
 
-                new_cfg = load_json(CONFIG_FILE, {"early_game_total_adj": 0.0, "early_sample_count": 0})
-                new_cfg["early_sample_count"] = len(early_diffs)
+                new_cfg = load_json(CONFIG_FILE, {"global_total_adj": 0.0, "sample_count": 0})
+                new_cfg["sample_count"] = len(valid_diffs)
 
-                if len(early_diffs) >= 20:
-                    avg_err = sum(early_diffs) / len(early_diffs)
+                if len(valid_diffs) >= 20:
+                    avg_err = sum(valid_diffs) / len(valid_diffs)
                     step = max(-0.5, min(0.5, avg_err * 0.2))
-                    new_cfg["early_game_total_adj"] = round(float(new_cfg["early_game_total_adj"]) + step, 2)
+                    new_cfg["global_total_adj"] = round(float(new_cfg["global_total_adj"]) + step, 2)
                     save_json(CONFIG_FILE, new_cfg)
                     st.success(
-                        f"🎯 早場累積已達 **{len(early_diffs)} 場**（平均誤差 {avg_err:+.2f} 分），"
-                        f"已自動將早場總分修正值微調為 **{new_cfg['early_game_total_adj']:+.2f} 分**！"
+                        f"🎯 已累積 **{len(valid_diffs)} 場**有效樣本（平均誤差 {avg_err:+.2f} 分），"
+                        f"已自動將全賽事總分修正值微調為 **{new_cfg['global_total_adj']:+.2f} 分**！"
                         f"（下次按「每日分析」即自動生效）"
                     )
                 else:
                     save_json(CONFIG_FILE, new_cfg)
-                    st.info(f"目前早場累積結算樣本：**{len(early_diffs)} / 20 場**（達標後將自動開啟微調）。")
+                    st.info(f"目前累積已結算有效樣本：**{len(valid_diffs)} / 20 場**（達標後將自動微調總分修正值）。")
 
 st.divider()
 st.caption("⚠️ 免責聲明：本工具所呈現之數據、模擬勝率與理論期望值（EV）僅供體育數據研究與統計機率參考，不構成任何投資或投注建議，亦不保證任何結果。")
