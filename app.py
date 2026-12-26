@@ -10,7 +10,7 @@ import streamlit as st
 # 1. 網頁基本設定與高對比深色專業籃球風格 (CSS)
 # ==========================================
 st.set_page_config(
-    page_title="NBA EV 數據模擬分析儀表板 v4.5",
+    page_title="NBA EV 數據模擬分析儀表板 v4.6",
     page_icon="🏀",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -112,12 +112,12 @@ button[data-baseweb="tab"][aria-selected="true"] p { color: #ff6b00 !important; 
 </style>
 
 <div class="nba-header">
-    <h1>🏀 NBA EV 數據模擬分析儀表板 <span style="font-size:16px; color:#fb923c;">v4.5 PRO</span></h1>
-    <p>即時賽程與傷兵狀態・去水隱含機率・100,000 次蒙地卡羅模擬・滿 20 場自動校準總分誤差</p>
+    <h1>🏀 NBA EV 數據模擬分析儀表板 <span style="font-size:16px; color:#fb923c;">v4.6 REAL-STATS</span></h1>
+    <p>真實場均得失分（PPG/OPP PPG）・即時傷兵與盤口・100,000 次蒙地卡羅模擬・滿 20 場自動校準</p>
 </div>
 """, unsafe_allow_html=True)
 
-# 底層 8 項全域權重（維持不動，保護一般例行賽準度）
+# 底層 8 項全域權重（維持不動）
 WEIGHTS = {
     "off_rtg": 0.20,
     "def_rtg": 0.20,
@@ -193,8 +193,42 @@ if USER_CODE and not is_admin:
         st.stop()
 
 # ==========================================
-# 3. 即時資料抓取（ESPN 賽程/傷兵/比分 + The Odds API）
+# 3. 即時資料抓取（真實場均得失分 + 傷兵 + Odds API）
 # ==========================================
+@st.cache_data(ttl=3600)
+def fetch_nba_team_stats() -> dict[str, dict]:
+    """
+    免費抓取 ESPN NBA 戰績表，取得各隊本季真實場均得分 (ppg) 與場均失分 (oppg)。
+    鍵值為球隊全名 (displayName，例如 'Los Angeles Lakers')。
+    """
+    url = "https://site.api.espn.com/apis/v2/sports/basketball/nba/standings"
+    stats_map = {}
+    try:
+        resp = requests.get(url, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        for conf in data.get("children", []):
+            entries = conf.get("standings", {}).get("entries", [])
+            for entry in entries:
+                team_name = entry.get("team", {}).get("displayName", "")
+                if not team_name:
+                    continue
+                ppg = 114.0
+                oppg = 114.0
+                for s in entry.get("stats", []):
+                    name = s.get("name")
+                    if name == "avgPointsFor" and s.get("value") is not None:
+                        ppg = float(s["value"])
+                    elif name == "avgPointsAgainst" and s.get("value") is not None:
+                        oppg = float(s["value"])
+                stats_map[team_name] = {
+                    "ppg": round(ppg, 1),
+                    "oppg": round(oppg, 1),
+                }
+    except Exception:
+        pass
+    return stats_map
+
 @st.cache_data(ttl=600)
 def fetch_live_nba_injuries() -> dict[str, dict]:
     url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
@@ -266,7 +300,9 @@ def fetch_the_odds_api(api_key: str) -> dict[tuple[str, str], dict]:
     return odds_map
 
 @st.cache_data(ttl=600)
-def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
+def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str, bool]:
+    team_stats = fetch_nba_team_stats()
+    stats_loaded = len(team_stats) > 0
     injuries_map = fetch_live_nba_injuries()
     live_odds_map = fetch_the_odds_api(ODDS_API_KEY)
 
@@ -308,6 +344,21 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
                 home_name = home["team"]["displayName"]
                 away_name = away["team"]["displayName"]
                 status_tw = STATUS_MAP.get(comp.get("status", {}).get("type", {}).get("name", ""), "未知")
+
+                # 讀取本季真實場均得分與失分（抓不到才退回 114.0）
+                h_stat = team_stats.get(home_name, {"ppg": 114.0, "oppg": 114.0})
+                a_stat = team_stats.get(away_name, {"ppg": 114.0, "oppg": 114.0})
+
+                # 依雙方真實攻守對位算出基準分
+                home_base = round((h_stat["ppg"] + a_stat["oppg"]) / 2.0, 1)
+                away_base = round((a_stat["ppg"] + h_stat["oppg"]) / 2.0, 1)
+
+                # 進攻差：主隊得分 - 客隊得分；防守差：客隊失分 - 主隊失分
+                off_diff = round(h_stat["ppg"] - a_stat["ppg"], 2)
+                def_diff = round(a_stat["oppg"] - h_stat["oppg"], 2)
+
+                # 依兩隊場均總分相對聯盟基準 (~228) 推估節奏加成
+                pace_bonus = round(((home_base + away_base) - 228.0) * 0.25, 2)
 
                 h_inj = injuries_map.get(home_name, {"out": [], "dtd": [], "out_count": 0})
                 a_inj = injuries_map.get(away_name, {"out": [], "dtd": [], "out_count": 0})
@@ -364,14 +415,14 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
                     "大小分盤口": total_line,
                     "大分賠率": o_odds,
                     "小分賠率": u_odds,
-                    "主隊基準分": 114.0,
-                    "客隊基準分": 114.0,
-                    "進攻差": win_diff,
-                    "防守差": 0.0,
+                    "主隊基準分": home_base,
+                    "客隊基準分": away_base,
+                    "進攻差": off_diff,
+                    "防守差": def_diff,
                     "陣容差": roster_diff,
                     "近況差": win_diff,
                     "對位差": 0.0,
-                    "節奏加成": 0.0,
+                    "節奏加成": pace_bonus,
                     "四要素差": 0.0,
                     "主客疲勞": 2.0,
                 })
@@ -379,7 +430,7 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
             err_msg = str(e)
 
     if rows:
-        return pd.DataFrame(rows).sort_values(by="台灣時間").reset_index(drop=True), err_msg
+        return pd.DataFrame(rows).sort_values(by="台灣時間").reset_index(drop=True), err_msg, stats_loaded
 
     empty_cols = [
         "台灣時間", "狀態", "盤口來源", "客隊", "主隊", "傷兵備註", "主隊讓分",
@@ -387,7 +438,7 @@ def fetch_daily_nba_data(tw_date: datetime.date) -> tuple[pd.DataFrame, str]:
         "主隊基準分", "客隊基準分", "進攻差", "防守差", "陣容差",
         "近況差", "對位差", "節奏加成", "四要素差", "主客疲勞"
     ]
-    return pd.DataFrame(columns=empty_cols), err_msg
+    return pd.DataFrame(columns=empty_cols), err_msg, stats_loaded
 
 def fetch_final_scores(tw_date: datetime.date) -> dict[str, dict]:
     query_dates = [
@@ -535,7 +586,7 @@ with tab_daily:
             if st.button("🔄 [管理員] 強制刷新 API 快取"):
                 st.cache_data.clear()
 
-    base_df, fetch_err = fetch_daily_nba_data(selected_date)
+    base_df, fetch_err, stats_loaded = fetch_daily_nba_data(selected_date)
 
     if fetch_err:
         st.warning("目前資料源連線暫時不穩，請稍後再試。")
@@ -543,7 +594,8 @@ with tab_daily:
         st.info(f"台灣時間 {selected_date.strftime('%Y-%m-%d')} 目前查無賽程。")
     else:
         source_tag = "即時盤口已連線" if ODDS_API_KEY else "ESPN 參考盤口模式"
-        st.success(f"已更新 {selected_date.strftime('%Y-%m-%d')} 共 {len(base_df)} 場賽事與傷兵狀態（{source_tag}）")
+        stats_tag = "真實場均得失分已載入" if stats_loaded else "預設基準分模式(114.0)"
+        st.success(f"已更新 {selected_date.strftime('%Y-%m-%d')} 共 {len(base_df)} 場賽事｜{source_tag}｜{stats_tag}")
 
         if is_admin:
             with st.expander("🛠️ [管理員] 編輯盤口、傷兵與 8 項權重", expanded=True):
@@ -562,7 +614,6 @@ with tab_daily:
                     global_total_adj=TOTAL_ADJ, n_sims=100_000
                 )
 
-            # 存檔供賽後復盤使用
             logs = load_json(LOG_FILE, {})
             date_key = selected_date.strftime("%Y-%m-%d")
             best_picks = out_df.sort_values("Edge(%)", ascending=False).drop_duplicates(subset=["賽事"]).to_dict("records")
@@ -593,7 +644,7 @@ with tab_daily:
                 mime="text/csv"
             )
 
-# --- 分頁 2：賽後復盤與滿 20 場自動微調（所有一般例行賽） ---
+# --- 分頁 2：賽後復盤與滿 20 場自動微調 ---
 with tab_review:
     st.subheader("🔄 賽後一鍵復盤與滿 20 場自動校準")
     st.caption("底層 8 項權重維持不動；系統將追蹤所有已結算例行賽的總分誤差，累積滿 20 場後自動微調總分修正值。")
@@ -665,7 +716,6 @@ with tab_review:
                 if total > 0:
                     st.success(f"📊 {date_key} 結算完成：**{wins} 過 {total - wins}**（勝率 **{(wins/total)*100:.1f}%**）")
 
-                # 跨日統計所有已結算比賽的總分誤差（排除極端分差 > 25 分的黑天鵝場）
                 valid_diffs = []
                 for day_list in logs.values():
                     for item in day_list:
@@ -685,7 +735,6 @@ with tab_review:
                     st.success(
                         f"🎯 已累積 **{len(valid_diffs)} 場**有效樣本（平均誤差 {avg_err:+.2f} 分），"
                         f"已自動將全賽事總分修正值微調為 **{new_cfg['global_total_adj']:+.2f} 分**！"
-                        f"（下次按「每日分析」即自動生效）"
                     )
                 else:
                     save_json(CONFIG_FILE, new_cfg)
