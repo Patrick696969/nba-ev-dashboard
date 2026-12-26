@@ -18,9 +18,6 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-/* 主背景與全域文字 */
-
-</style>
 /* 主背景 */
 .stApp {
     background: radial-gradient(circle at top right, rgba(255, 107, 0, 0.16), transparent 40%),
@@ -33,13 +30,13 @@ h1, h2, h3, h4, label, .stMarkdown p, div[data-testid="stCaptionContainer"] {
     color: #f3f4f6 !important;
 }
 
-/* ✅ 修正重點 1：日期框、密碼框等所有輸入框 -> 深色字配白底，清楚不隱形 */
+/* 日期框、密碼框等所有輸入框 -> 深色字配白底，清楚不隱形 */
 input, div[data-baseweb="input"] input, div[data-baseweb="select"] div {
     color: #111827 !important;
     background-color: #ffffff !important;
 }
 
-/* ✅ 修正重點 2：提示框 (st.info / st.success / st.warning) -> 文字強制深色 */
+/* 提示框 (st.info / st.success / st.warning) -> 文字強制深色 */
 div[data-testid="stAlert"] p, div[data-testid="stAlert"] div {
     color: #111827 !important;
     font-weight: 600;
@@ -75,6 +72,10 @@ div.stButton > button:not([kind="primary"]) {
     border: 1px solid rgba(255, 107, 0, 0.5) !important;
     border-radius: 8px;
 }
+div.stButton > button:not([kind="primary"]):hover {
+    background-color: #374151 !important;
+    border-color: #ff6b00 !important;
+}
 
 /* 主按鈕（橘色漸層） */
 div.stButton > button[kind="primary"] {
@@ -83,6 +84,7 @@ div.stButton > button[kind="primary"] {
     color: #ffffff !important;
     font-weight: 700;
     border-radius: 8px;
+    padding: 0.6rem 1.2rem;
 }
 
 /* 摺疊選單標題 */
@@ -107,6 +109,8 @@ button[data-baseweb="tab"][aria-selected="true"] p { color: #ff6b00 !important; 
 }
 .nba-header h1 { margin: 0; font-size: 28px; font-weight: 800; color: #ffffff !important; }
 .nba-header p { margin: 6px 0 0 0; color: #fdba74 !important; font-size: 14px; }
+</style>
+
 <div class="nba-header">
     <h1>🏀 NBA EV 數據模擬分析儀表板 <span style="font-size:16px; color:#fb923c;">v4.5 PRO</span></h1>
     <p>即時賽程與傷兵狀態・去水隱含機率・100,000 次蒙地卡羅模擬・滿 20 場自動校準總分誤差</p>
@@ -621,7 +625,6 @@ with tab_review:
                     actual_margin = sc["home_score"] - sc["away_score"]
                     diff_total = actual_total - float(p["exp_total"])
 
-                    # 寫回實際結果到紀錄檔，供跨日累積滿 20 場統計
                     p["actual_away"] = sc["away_score"]
                     p["actual_home"] = sc["home_score"]
                     p["diff_total"] = round(diff_total, 2)
